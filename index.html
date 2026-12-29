@@ -89,6 +89,14 @@
     mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
     -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));}
 
+  #audiohint{position:absolute; left:0; right:0; bottom:calc(var(--safe-b) + 116px); margin:0 auto;
+    width:max-content; max-width:80vw; padding:8px 15px; border-radius:999px; z-index:8;
+    background:rgba(10,8,18,.72); border:1px solid rgba(255,230,109,.35); color:#ffeeb8;
+    font-size:12.5px; text-align:center; opacity:0; transform:translateY(6px);
+    transition:opacity .3s ease, transform .3s ease; pointer-events:none;}
+  #audiohint.show{opacity:1; transform:none; animation:pulse 2.4s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{opacity:.75}50%{opacity:1}}
+
   #hud{position:absolute; z-index:9; inset-inline-end:10px; top:calc(var(--safe-t) + 10px);
     font:10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:#7ee7c7;
     background:rgba(0,0,0,.55); padding:6px 8px; border-radius:8px; white-space:pre;
@@ -110,6 +118,7 @@
     امسح<br>الكل
   </button>
 
+  <div id="audiohint">المس الشاشة لتشغيل الصوت</div>
   <div id="hud"></div>
 
   <div id="gate">
@@ -316,6 +325,7 @@ const hintEl = document.getElementById('hint');
 const statusEl = document.getElementById('status');
 const clearBtn = document.getElementById('clear');
 const hud = document.getElementById('hud');
+const audioHint = document.getElementById('audiohint');
 const DEBUG = /(?:\?|&)debug/.test(location.search);
 
 const stage = { w: 390, h: 844, dpr: 1 };
@@ -323,31 +333,20 @@ const stage = { w: 390, h: 844, dpr: 1 };
 // cover only while the crop stays mild, otherwise the whole frame is shown and the
 // surround goes dark and quiet.
 const view = { x: 0, y: 0, w: 390, h: 844, mode: 'empty', scale: 1 };
-// Two floors decide the picture size: keep at least this much of the frame's width
-// on screen, and never let the picture drop below this much of the screen's height.
-// When the two cannot both hold, the height wins and the sides go: a hand you cannot
-// see clearly is worse than a hand near the edge.
-const MIN_WIDTH_FRAC = 0.55;
-const MIN_HEIGHT_FRAC = 0.60;
-
+// The whole camera frame is shown, never cropped: the picture is fitted by width and
+// the band left over is filled with a blurred copy of the same frame. That is the
+// widest field of view the camera can give, which is the whole point of the picture.
 function computeView() {
   const cw = stage.w, ch = stage.h;
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) { view.x = 0; view.y = 0; view.w = cw; view.h = ch; view.mode = 'empty'; return; }
-  const cover = Math.max(cw / vw, ch / vh);
-  const fit = Math.min(cw / vw, ch / vh);
-  const sMaxForWidth = cw / (MIN_WIDTH_FRAC * vw);
-  const sMinForHeight = (MIN_HEIGHT_FRAC * ch) / vh;
-  let s = Math.min(cover, sMaxForWidth);      // do not crop past the width floor
-  if (s < sMinForHeight) s = sMinForHeight;   // but keep the picture tall enough
-  s = Math.max(s, fit);                       // never smaller than fit
-  s = Math.min(s, cover);                     // never bigger than cover
+  const s = Math.min(cw / vw, ch / vh);   // contain
   view.scale = s;
   view.w = vw * s;
   view.h = vh * s;
   view.x = (cw - view.w) / 2;
   view.y = (ch - view.h) / 2;
-  view.mode = (Math.abs(s - cover) < 1e-6) ? 'cover' : 'framed';
+  view.mode = 'contain';
 }
 
 const vx = x => view.x + x * view.w;
@@ -408,7 +407,7 @@ function softClipCurve(drive) {
 }
 
 const synth = {
-  ctx: null, node: null, ready: false, failed: null,
+  ctx: null, node: null, ready: false, failed: null, via: null, lastError: null, trying: false,
   master: null,
 
   async start() {
@@ -419,12 +418,27 @@ const synth = {
     }
     // Must happen synchronously inside the tap on iOS.
     if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch (e) {} }
+    if (this.ctx.onstatechange === null) this.ctx.onstatechange = () => updateAudioHint();
     if (this.ready) return;
 
     if (!this.ctx.audioWorklet) { this.failed = 'no-worklet'; return; }
-    const src = document.getElementById('ks-src').textContent;
-    const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
+
+    // A real file first: WebKit is unreliable about loading a worklet from a blob URL.
+    // The inline copy stays as the fallback for anything that cannot fetch the file.
+    let loaded = false;
+    try {
+      await this.ctx.audioWorklet.addModule('./worklet.js');
+      loaded = true; this.via = 'file';
+    } catch (e) { this.lastError = 'file: ' + e; }
+    if (!loaded) {
+      try {
+        const src = document.getElementById('ks-src').textContent;
+        const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+        await this.ctx.audioWorklet.addModule(url);
+        loaded = true; this.via = 'blob';
+      } catch (e) { this.lastError = 'blob: ' + e; }
+    }
+    if (!loaded) { this.failed = 'worklet-load'; return; }
 
     this.node = new AudioWorkletNode(this.ctx, 'ks-voice', {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2]
@@ -805,6 +819,7 @@ async function loadModel() {
   }
 
   modelState = 'ready';
+  updateAudioHint();
   setStatus('تمام — اقرص بإيديك الاتنين', null, false);
   clearStatusLater(2600);
   return true;
@@ -1073,6 +1088,7 @@ function render(now) {
   if (DEBUG) {
     hud.textContent =
       'cam ' + (video.videoWidth || 0) + 'x' + (video.videoHeight || 0) +
+      '\naudio ' + (synth.ctx ? synth.ctx.state : 'none') + (synth.ready ? ' worklet' : ' NO-WORKLET') +
       '\nview ' + view.mode + ' ' + view.w.toFixed(0) + 'x' + view.h.toFixed(0) +
       ' @' + view.x.toFixed(0) + ',' + view.y.toFixed(0) +
       '\nfps ' + state.fps.toFixed(0) +
@@ -1095,7 +1111,11 @@ function loop(now) {
   if (paused || document.hidden) return;
 
   frames++;
-  if (now - fpsAt > 500) { state.fps = frames / ((now - fpsAt) / 1000); frames = 0; fpsAt = now; }
+  if (now - fpsAt > 500) {
+    state.fps = frames / ((now - fpsAt) / 1000);
+    frames = 0; fpsAt = now;
+    updateAudioHint();   // a suspended context is silent; say so until it is unlocked
+  }
 
   const interval = (1000 / 30) * detectStride;
   if (modelState === 'ready' && now - lastDetectRun >= interval) {
@@ -1116,11 +1136,11 @@ async function openCamera() {
     audio: false,
     video: {
       facingMode: 'user',
-      // ask for a tall frame: iOS will crop the sensor output to this when it can,
-      // which makes the picture fit a portrait screen with almost no crop
-      width: { ideal: 960 },
-      height: { ideal: 1280 },
-      aspectRatio: { ideal: 3 / 4 },
+      // The widest honest field of view is the full frame the camera returns, so ask
+      // for the widest stream and show all of it. A page cannot choose a focal length.
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      aspectRatio: { ideal: 16 / 9 },
       frameRate: { ideal: 30, max: 30 }
     }
   });
@@ -1243,12 +1263,29 @@ clearBtn.addEventListener('contextmenu', e => e.preventDefault());
 /* ------------------------------------------------------------------ *
  * 15. Lifecycle: background, rotation, teardown
  * ------------------------------------------------------------------ */
-// iOS suspends an AudioContext when the tab goes away and does not bring it back
-// on its own, so resume it on return and, failing that, on the next touch.
+// iOS creates the context suspended and suspends it again whenever the page goes
+// away, and only a real gesture can unlock it. So: resume on every gesture, retry the
+// worklet if it never came up, and say so on screen while it is still silent.
 function resumeAudio() {
+  if (!state.started) return;
   if (synth.ctx && synth.ctx.state !== 'running') synth.ctx.resume().catch(() => {});
+  if (!synth.ready && !synth.trying) {
+    synth.trying = true;
+    synth.start().catch(() => {}).then(() => { synth.trying = false; });
+  }
+  updateAudioHint();
 }
 document.addEventListener('pointerdown', resumeAudio, { passive: true });
+document.addEventListener('touchstart', resumeAudio, { passive: true });
+
+function audioIsLive() {
+  return synth.ready && synth.ctx && synth.ctx.state === 'running';
+}
+function updateAudioHint() {
+  const live = audioIsLive();
+  if (state.started && !live) audioHint.classList.add('show');
+  else audioHint.classList.remove('show');
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -1285,6 +1322,7 @@ window.AIR = {
   commitDraft,
   clearAll,
   setStatus,
+  updateAudioHint,
   // Feed synthetic hands straight into the interaction path, bypassing the camera.
   injectFrame(hands, dtMs) {
     const analysed = hands.map((h, i) => analyseHand(h, i));
