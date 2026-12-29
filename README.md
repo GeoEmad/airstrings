@@ -22,12 +22,12 @@ Built from the reel's own specification:
 Open the page on the phone, tap **ابدأ** once (iOS needs that gesture before it will
 open the camera or start audio), allow the camera, and add it to the home screen.
 
-The camera picture is never cropped so hard that you lose your hands. The app measures
-the frame it gets and either fills the screen (when that costs less than 1.4x of the
-frame) or shows the whole frame with a dark surround. On a phone that hands back a
-wide 16:9 buffer in portrait, the whole frame is shown: everything you see in the
-camera's view is on screen. The transform is settled once per layout and never moves
-with your hands.
+The app asks the camera for a tall frame (960x1280, 3:4). Whatever comes back, the
+picture is never cropped so hard that you lose your hands: it keeps at least 55% of the
+frame's width on screen and never drops below 60% of the screen's height, and when
+those two cannot both hold the height wins. Whatever the picture does not cover is
+filled with a blurred, darkened copy of the same frame, so the screen always looks
+whole. The transform is settled once per layout and never moves with your hands.
 
 | Gesture | Result |
 | --- | --- |
