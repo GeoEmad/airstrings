@@ -416,6 +416,11 @@ const synth = {
     if (!this.ctx) {
       this.ctx = new AC({ latencyHint: 'interactive' });
     }
+    // iOS plays Web Audio through the "ambient" audio session, which the ring/silent
+    // switch mutes. Asking for a playback session makes it behave like media instead.
+    if (navigator.audioSession) {
+      try { navigator.audioSession.type = 'playback'; } catch (e) {}
+    }
     // Must happen synchronously inside the tap on iOS.
     if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch (e) {} }
     if (this.ctx.onstatechange === null) this.ctx.onstatechange = () => updateAudioHint();
