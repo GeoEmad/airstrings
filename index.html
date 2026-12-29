@@ -323,7 +323,12 @@ const stage = { w: 390, h: 844, dpr: 1 };
 // cover only while the crop stays mild, otherwise the whole frame is shown and the
 // surround goes dark and quiet.
 const view = { x: 0, y: 0, w: 390, h: 844, mode: 'empty', scale: 1 };
-const COVER_CAP = 1.4;
+// Two floors decide the picture size: keep at least this much of the frame's width
+// on screen, and never let the picture drop below this much of the screen's height.
+// When the two cannot both hold, the height wins and the sides go: a hand you cannot
+// see clearly is worse than a hand near the edge.
+const MIN_WIDTH_FRAC = 0.55;
+const MIN_HEIGHT_FRAC = 0.60;
 
 function computeView() {
   const cw = stage.w, ch = stage.h;
@@ -331,14 +336,18 @@ function computeView() {
   if (!vw || !vh) { view.x = 0; view.y = 0; view.w = cw; view.h = ch; view.mode = 'empty'; return; }
   const cover = Math.max(cw / vw, ch / vh);
   const fit = Math.min(cw / vw, ch / vh);
-  const useCover = fit > 0 && cover / fit <= COVER_CAP;
-  const s = useCover ? cover : fit;
+  const sMaxForWidth = cw / (MIN_WIDTH_FRAC * vw);
+  const sMinForHeight = (MIN_HEIGHT_FRAC * ch) / vh;
+  let s = Math.min(cover, sMaxForWidth);      // do not crop past the width floor
+  if (s < sMinForHeight) s = sMinForHeight;   // but keep the picture tall enough
+  s = Math.max(s, fit);                       // never smaller than fit
+  s = Math.min(s, cover);                     // never bigger than cover
   view.scale = s;
   view.w = vw * s;
   view.h = vh * s;
   view.x = (cw - view.w) / 2;
   view.y = (ch - view.h) / 2;
-  view.mode = useCover ? 'cover' : 'fit';
+  view.mode = (Math.abs(s - cover) < 1e-6) ? 'cover' : 'framed';
 }
 
 const vx = x => view.x + x * view.w;
@@ -913,6 +922,34 @@ const HAND_LINKS = [
 
 // The camera fills the stage edge to edge: cropped, never letterboxed, and drawn
 // inside a rect that is settled once per layout, never from the hands.
+// A tiny copy of the frame, blown back up: the upscale is the blur.
+const backdrop = document.createElement('canvas');
+const backdropCtx = backdrop.getContext('2d');
+
+function drawBackdrop() {
+  const cw = stage.w, ch = stage.h;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const bw = 40, bh = Math.max(10, Math.round(40 * ch / cw));
+  if (backdrop.width !== bw || backdrop.height !== bh) { backdrop.width = bw; backdrop.height = bh; }
+  const s = Math.max(bw / vw, bh / vh);
+  const dw = vw * s, dh = vh * s;
+  backdropCtx.clearRect(0, 0, bw, bh);
+  backdropCtx.drawImage(video, (bw - dw) / 2, (bh - dh) / 2, dw, dh);
+  ctx2d.save();
+  ctx2d.imageSmoothingEnabled = true;
+  ctx2d.drawImage(backdrop, 0, 0, bw, bh, 0, 0, cw, ch);
+  // darken and calm it so it reads as a room, not as a second picture
+  ctx2d.globalCompositeOperation = 'saturation';
+  ctx2d.globalAlpha = 0.5;
+  ctx2d.fillStyle = '#808080';
+  ctx2d.fillRect(0, 0, cw, ch);
+  ctx2d.globalCompositeOperation = 'source-over';
+  ctx2d.globalAlpha = 1;
+  ctx2d.fillStyle = 'rgba(6,5,11,0.55)';
+  ctx2d.fillRect(0, 0, cw, ch);
+  ctx2d.restore();
+}
+
 function drawVideo() {
   const cw = stage.w, ch = stage.h;
   ctx2d.save();
@@ -920,14 +957,7 @@ function drawVideo() {
   ctx2d.fillRect(0, 0, cw, ch);
 
   if (view.mode !== 'empty') {
-    // a quiet glow behind the picture, so the surround is a dark room rather than a bar
-    const cx = view.x + view.w / 2, cy = view.y + view.h / 2;
-    const r = Math.max(view.w, view.h) * 0.66;
-    const glow = ctx2d.createRadialGradient(cx, cy, r * 0.18, cx, cy, r);
-    glow.addColorStop(0, 'rgba(116,86,186,0.17)');
-    glow.addColorStop(1, 'rgba(6,5,11,0)');
-    ctx2d.fillStyle = glow;
-    ctx2d.fillRect(0, 0, cw, ch);
+    drawBackdrop();
 
     ctx2d.save();
     ctx2d.beginPath();
@@ -1083,8 +1113,10 @@ async function openCamera() {
     audio: false,
     video: {
       facingMode: 'user',
-      width: { ideal: 720 },
-      height: { ideal: 960 },
+      // ask for a tall frame: iOS will crop the sensor output to this when it can,
+      // which makes the picture fit a portrait screen with almost no crop
+      width: { ideal: 960 },
+      height: { ideal: 1280 },
       aspectRatio: { ideal: 3 / 4 },
       frameRate: { ideal: 30, max: 30 }
     }
