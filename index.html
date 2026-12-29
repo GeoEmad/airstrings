@@ -1,0 +1,1191 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="أوتار">
+<meta name="theme-color" content="#06050b">
+<meta name="description" content="أوتار في الهوا — آلة بتشتغل بالكاميرا وتتبع إيديك.">
+<title>أوتار في الهوا</title>
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root{
+    --pink:#ff4fa3; --lav:#b9a4ff; --yellow:#ffe66d;
+    --ink:#f4f0ff; --dim:#a99fc4; --bg:#06050b;
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; height:100%; background:var(--bg); overflow:hidden;
+    font-family:-apple-system, BlinkMacSystemFont, "SF Arabic", "Geeza Pro", "Segoe UI", system-ui, sans-serif;
+    color:var(--ink); -webkit-user-select:none; user-select:none; overscroll-behavior:none;}
+  #stage{position:fixed; inset:0; overflow:hidden; background:#000;}
+  #cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+    transform:scaleX(-1); filter:saturate(.5) brightness(.6) contrast(1.06);
+    opacity:0; transition:opacity .6s ease; will-change:opacity;}
+  #cam.live{opacity:1;}
+  /* keeps the strings readable over the video */
+  #veil{position:absolute; inset:0; pointer-events:none;
+    background:
+      radial-gradient(120% 80% at 50% 30%, rgba(6,5,11,0) 0%, rgba(6,5,11,.30) 55%, rgba(6,5,11,.72) 100%),
+      linear-gradient(to bottom, rgba(6,5,11,.5) 0%, rgba(6,5,11,0) 24%, rgba(6,5,11,0) 74%, rgba(6,5,11,.62) 100%);}
+  #overlay{position:absolute; inset:0; width:100%; height:100%; display:block;}
+
+  /* ---- status / hint ---- */
+  #hint{position:absolute; left:0; right:0; top:calc(var(--safe-t) + 14px); margin:0 auto;
+    width:max-content; max-width:88vw; padding:9px 16px; border-radius:999px;
+    background:rgba(10,8,18,.62); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    border:1px solid rgba(185,164,255,.22); font-size:13.5px; line-height:1.5; text-align:center;
+    color:#efe9ff; opacity:0; transform:translateY(-6px); transition:opacity .45s ease, transform .45s ease;
+    pointer-events:none; z-index:6;}
+  #hint.show{opacity:1; transform:none;}
+
+  #status{position:absolute; left:0; right:0; bottom:calc(var(--safe-b) + 92px); margin:0 auto;
+    width:max-content; max-width:86vw; padding:10px 16px; border-radius:16px;
+    background:rgba(12,9,20,.82); border:1px solid rgba(255,255,255,.10);
+    font-size:13px; line-height:1.6; text-align:center; color:#e8e2ff; z-index:7;
+    opacity:0; transform:translateY(6px); transition:opacity .3s ease, transform .3s ease; pointer-events:none;}
+  #status.show{opacity:1; transform:none;}
+  #status.error{border-color:rgba(255,79,163,.45); color:#ffd9ea; background:rgba(30,6,18,.9);}
+  #status .spin{display:inline-block; width:11px; height:11px; margin-inline-start:6px; vertical-align:-1px;
+    border:2px solid rgba(185,164,255,.28); border-top-color:var(--lav); border-radius:50%;
+    animation:spin .8s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* ---- start gate ---- */
+  #gate{position:absolute; inset:0; z-index:20; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:22px; padding:32px 28px;
+    background:radial-gradient(120% 90% at 50% 18%, #191033 0%, #0a0713 58%, #06050b 100%);}
+  #gate.gone{opacity:0; pointer-events:none; transition:opacity .5s ease;}
+  #gate h1{margin:0; font-size:27px; font-weight:600; letter-spacing:.2px;
+    background:linear-gradient(100deg, var(--pink), var(--lav) 48%, var(--yellow));
+    -webkit-background-clip:text; background-clip:text; color:transparent;}
+  #gate p{margin:0; font-size:14px; line-height:1.75; color:var(--dim); text-align:center; max-width:300px;}
+  #start{appearance:none; border:0; border-radius:999px; padding:17px 44px; font-size:17px; font-weight:600;
+    font-family:inherit; color:#160a1e; cursor:pointer;
+    background:linear-gradient(100deg, var(--pink), var(--lav) 55%, var(--yellow));
+    box-shadow:0 10px 40px -8px rgba(255,79,163,.6), 0 0 0 1px rgba(255,255,255,.16) inset;
+    transition:transform .12s ease, box-shadow .2s ease;}
+  #start:active{transform:scale(.96);}
+  #start[disabled]{opacity:.55; box-shadow:none;}
+  #gate small{font-size:11.5px; color:#6f6788; letter-spacing:.3px; text-align:center; line-height:1.7;}
+  #strings-demo{position:absolute; inset:0; pointer-events:none; opacity:.5;}
+
+  /* ---- clear-all ---- */
+  #clear{position:absolute; z-index:8; inset-inline-start:16px; bottom:calc(var(--safe-b) + 18px);
+    width:78px; height:78px; border-radius:50%; border:1px solid rgba(255,255,255,.16);
+    background:rgba(12,9,20,.66); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+    color:#dcd4f4; font-family:inherit; font-size:11.5px; line-height:1.25; letter-spacing:.2px;
+    display:flex; align-items:center; justify-content:center; text-align:center; padding:0 10px;
+    opacity:0; transform:scale(.9); transition:opacity .4s ease, transform .4s ease, background .15s ease;
+    pointer-events:none; touch-action:none;}
+  #clear.show{opacity:.92; transform:none; pointer-events:auto;}
+  #clear.armed{background:rgba(60,10,32,.9); border-color:rgba(255,79,163,.6); color:#ffd9ea;}
+  #clear .ring{position:absolute; inset:-1px; border-radius:50%; pointer-events:none;
+    background:conic-gradient(var(--pink) var(--p,0%), transparent 0); opacity:.9;
+    mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+    -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));}
+
+  #hud{position:absolute; z-index:9; inset-inline-end:10px; top:calc(var(--safe-t) + 10px);
+    font:10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:#7ee7c7;
+    background:rgba(0,0,0,.55); padding:6px 8px; border-radius:8px; white-space:pre;
+    display:none; direction:ltr; text-align:left;}
+  #hud.show{display:block;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" playsinline webkit-playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div id="veil"></div>
+
+  <div id="hint"></div>
+  <div id="status"></div>
+
+  <button id="clear" aria-label="امسح الكل">
+    <span class="ring"></span>
+    امسح<br>الكل
+  </button>
+
+  <div id="hud"></div>
+
+  <div id="gate">
+    <h1>أوتار في الهوا</h1>
+    <p>اقرص بإيديك الاتنين تعمل وتر، سيبه يفضل معلق، وعدّي صباعك عليه يعزف.</p>
+    <button id="start">ابدأ</button>
+    <small>هيطلب منك تسمح بالكاميرا · الصوت بيشتغل من غير سماعات<br>أحسن حاجة في نور عادي وإيدك في نص الكادر</small>
+  </div>
+</div>
+
+<!-- ================= Karplus-Strong delay-line voice (AudioWorklet) ================= -->
+<script id="ks-src" type="text/plain">
+class KSProcessor extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    this.fs = sampleRate;
+    this.voices = [];
+    // A voice can be born with the node itself, which makes offline rendering deterministic.
+    const po = (options && options.processorOptions) || null;
+    if (po && po.plucks) for (const p of po.plucks) this.pluck(p);
+    else if (po && po.pluck) this.pluck(po.pluck);
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'pluck') this.pluck(m);
+      else if (m.type === 'release') this.release(m.id);
+      else if (m.type === 'allOff') this.voices.length = 0;
+    };
+  }
+
+  // One voice = one delay line with a 2-tap lowpass inside the loop.
+  pluck(m) {
+    const fs = this.fs;
+    const f0 = Math.min(Math.max(m.freq, 40), fs * 0.4);
+    const bright = Math.min(Math.max(m.bright == null ? 0.6 : m.bright, 0), 1);
+    // k is the loop-filter weight: 1 = dark (heavy smoothing), 0 = bright.
+    const k = 1 - 0.82 * bright;
+    // The 2-tap FIR (a0 + a1 z^-1) adds a phase delay of a1 = k/2 samples,
+    // so the delay line is sized fs/f0 - k/2 to land the pitch exactly on f0.
+    const delay = Math.max(2.2, fs / f0 - k / 2);
+    const size = Math.ceil(delay) + 4;
+    const vel = Math.min(Math.max(m.vel == null ? 0.6 : m.vel, 0.02), 1);
+    const t60 = Math.min(7, Math.max(0.6, 3.4 * Math.pow(130 / f0, 0.5)));
+    const g = Math.pow(10, -3 / (t60 * fs));
+
+    // Excitation: a short burst of lowpassed noise, brightness follows the stroke.
+    const buf = new Float32Array(size);
+    const a = 0.12 + 0.8 * bright;
+    let lp = 0;
+    const amp = vel * 1.25;
+    for (let i = 0; i < size; i++) {
+      const n = Math.random() * 2 - 1;
+      lp += a * (n - lp);
+      buf[i] = lp * amp;
+    }
+
+    for (let i = this.voices.length - 1; i >= 0; i--) {
+      if (this.voices[i].id === m.id) this.voices.splice(i, 1);
+    }
+    this.voices.push({
+      id: m.id, buf, size, w: 0, delay, k, g,
+      gain: 0, target: 1, silent: 0
+    });
+    while (this.voices.length > 10) this.voices.shift();
+  }
+
+  release(id) {
+    for (const v of this.voices) if (v.id === id) v.target = 0;
+  }
+
+  read(buf, size, p) {
+    if (p < 0) p += size;
+    else if (p >= size) p -= size;
+    const i0 = p | 0;
+    const f = p - i0;
+    const im1 = i0 === 0 ? size - 1 : i0 - 1;
+    const i1 = i0 + 1 >= size ? 0 : i0 + 1;
+    const i2 = i1 + 1 >= size ? 0 : i1 + 1;
+    const s0 = buf[im1], s1 = buf[i0], s2 = buf[i1], s3 = buf[i2];
+    // 4-point Lagrange (cubic) interpolation: keeps the loop length fractional and in tune.
+    const c1 = 0.5 * (s2 - s0);
+    const c2 = s0 - 2.5 * s1 + 2 * s2 - 0.5 * s3;
+    const c3 = 0.5 * (s3 - s0) + 1.5 * (s1 - s2);
+    return s1 + f * (c1 + f * (c2 + f * c3));
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0];
+    const L = out[0];
+    const R = out[1] || null;
+    const n = L.length;
+    L.fill(0);
+    if (R) R.fill(0);
+    // keep the sum of many strings from stacking up: loudness stays roughly even
+    const norm = 1 / Math.max(1, Math.pow(this.voices.length, 0.85));
+
+    const attack = 1 / (0.004 * this.fs);
+    const decay = 1 / (0.13 * this.fs);
+
+    for (let vi = this.voices.length - 1; vi >= 0; vi--) {
+      const v = this.voices[vi];
+      const buf = v.buf, size = v.size, delay = v.delay, k = v.k, g = v.g;
+      const a0 = 1 - k * 0.5, a1 = k * 0.5;
+      let w = v.w, peak = 0;
+      for (let i = 0; i < n; i++) {
+        const y0 = this.read(buf, size, w - delay);
+        const y1 = this.read(buf, size, w - delay - 1);
+        let s = (a0 * y0 + a1 * y1) * g;
+        if (s > -1e-7 && s < 1e-7) s = 0;
+        buf[w] = s;
+        w = w + 1 >= size ? 0 : w + 1;
+        if (v.gain < v.target) v.gain = Math.min(v.target, v.gain + attack);
+        else if (v.gain > v.target) v.gain = Math.max(v.target, v.gain - decay);
+        const o = y0 * v.gain * norm;
+        L[i] += o;
+        if (R) R[i] += o;
+        const av = o < 0 ? -o : o;
+        if (av > peak) peak = av;
+      }
+      v.w = w;
+      if (v.target === 0 && v.gain <= 0) { this.voices.splice(vi, 1); continue; }
+      if (peak < 1e-5) { if (++v.silent > 10) this.voices.splice(vi, 1); }
+      else v.silent = 0;
+    }
+    return true;
+  }
+}
+registerProcessor('ks-voice', KSProcessor);
+</script>
+
+<!-- ================= app ================= -->
+<script>
+'use strict';
+(function () {
+
+/* ------------------------------------------------------------------ *
+ * 1. The scale
+ *    Five notes — C D Eb G Ab — repeated up the octaves, 24 strings.
+ *    Low to high. A long string is a low note, a short one is high.
+ * ------------------------------------------------------------------ */
+const SCALE_STEPS = [0, 2, 3, 7, 8];
+const SCALE_NAMES = ['C', 'D', 'Eb', 'G', 'Ab'];
+const BASE_MIDI = 36;            // C2
+
+function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+function buildNotes(count) {
+  const out = [];
+  let oct = 0;
+  for (let i = 0; i < count; i++) {
+    const midi = BASE_MIDI + 12 * oct + SCALE_STEPS[i % 5];
+    out.push({
+      midi,
+      name: SCALE_NAMES[i % 5] + (Math.floor(midi / 12) - 1),
+      freq: midiToFreq(midi)
+    });
+    if (i % 5 === 4) oct++;
+  }
+  return out;
+}
+// 24 notes of that scale, C2 (65.41 Hz) up to G6 (1567.98 Hz).
+const NOTES = buildNotes(24);
+
+/* ------------------------------------------------------------------ *
+ * 2. Tuning of string length -> note
+ * ------------------------------------------------------------------ */
+const LEN_MIN = 70;    // css px: shortest playable string (highest note)
+const LEN_MAX = 470;   // css px: longest playable string (lowest note)
+const LEN_CREATE_MIN = 96;
+
+function noteForLength(px) {
+  const t = Math.min(1, Math.max(0, (px - LEN_MIN) / (LEN_MAX - LEN_MIN)));
+  // t=1 (long) -> index 0 (lowest note)
+  return Math.round((1 - t) * (NOTES.length - 1));
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. Geometry
+ * ------------------------------------------------------------------ */
+function dist(a, b) { const dx = a.x - b.x, dy = a.y - b.y; return Math.hypot(dx, dy); }
+
+function segIntersect(p1, p2, p3, p4) {
+  const d1x = p2.x - p1.x, d1y = p2.y - p1.y;
+  const d2x = p4.x - p3.x, d2y = p4.y - p3.y;
+  const den = d1x * d2y - d1y * d2x;
+  if (Math.abs(den) < 1e-9) return false;
+  const ex = p3.x - p1.x, ey = p3.y - p1.y;
+  const t = (ex * d2y - ey * d2x) / den;
+  const u = (ex * d1y - ey * d1x) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. DOM
+ * ------------------------------------------------------------------ */
+const stageEl = document.getElementById('stage');
+const video = document.getElementById('cam');
+const canvas = document.getElementById('overlay');
+const ctx2d = canvas.getContext('2d', { alpha: true, desynchronized: true });
+const gate = document.getElementById('gate');
+const startBtn = document.getElementById('start');
+const hintEl = document.getElementById('hint');
+const statusEl = document.getElementById('status');
+const clearBtn = document.getElementById('clear');
+const hud = document.getElementById('hud');
+const DEBUG = /(?:\?|&)debug/.test(location.search);
+
+const stage = { w: 390, h: 844, dpr: 1 };
+let videoAspect = 4 / 3;
+
+function resize() {
+  const r = stageEl.getBoundingClientRect();
+  stage.w = Math.max(1, Math.round(r.width));
+  stage.h = Math.max(1, Math.round(r.height));
+  stage.dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(stage.w * stage.dpr);
+  canvas.height = Math.round(stage.h * stage.dpr);
+  canvas.style.width = stage.w + 'px';
+  canvas.style.height = stage.h + 'px';
+  ctx2d.setTransform(stage.dpr, 0, 0, stage.dpr, 0, 0);
+  if (video.videoWidth) videoAspect = video.videoWidth / video.videoHeight;
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 220));
+
+/* ------------------------------------------------------------------ *
+ * 5. Status / hint UI
+ * ------------------------------------------------------------------ */
+let statusTimer = 0;
+function setStatus(text, kind, spin) {
+  clearTimeout(statusTimer);
+  if (!text) { statusEl.className = ''; statusEl.textContent = ''; return; }
+  statusEl.className = 'show' + (kind === 'error' ? ' error' : '');
+  statusEl.innerHTML = '';
+  statusEl.appendChild(document.createTextNode(text));
+  if (spin) {
+    const s = document.createElement('span');
+    s.className = 'spin';
+    statusEl.appendChild(s);
+  }
+}
+function clearStatusLater(ms) {
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { statusEl.className = ''; }, ms);
+}
+function showHint(text) { hintEl.textContent = text; hintEl.classList.add('show'); }
+function hideHint() { hintEl.classList.remove('show'); }
+
+/* ------------------------------------------------------------------ *
+ * 6. Audio: Karplus-Strong voices in an AudioWorklet
+ * ------------------------------------------------------------------ */
+const MASTER_GAIN = 0.5;
+
+function softClipCurve(drive) {
+  const n = 2048;
+  const c = new Float32Array(n);
+  const k = Math.tanh(drive);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    c[i] = Math.tanh(x * drive) / k;
+  }
+  return c;
+}
+
+const synth = {
+  ctx: null, node: null, ready: false, failed: null,
+  master: null,
+
+  async start() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { this.failed = 'no-audiocontext'; return; }
+    if (!this.ctx) {
+      this.ctx = new AC({ latencyHint: 'interactive' });
+    }
+    // Must happen synchronously inside the tap on iOS.
+    if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch (e) {} }
+    if (this.ready) return;
+
+    if (!this.ctx.audioWorklet) { this.failed = 'no-worklet'; return; }
+    const src = document.getElementById('ks-src').textContent;
+    const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+    await this.ctx.audioWorklet.addModule(url);
+
+    this.node = new AudioWorkletNode(this.ctx, 'ks-voice', {
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2]
+    });
+
+    const master = this.ctx.createGain();
+    master.gain.value = MASTER_GAIN;
+    // Limiter, then a soft clipper: a screen full of strings must not crackle.
+    const comp = this.ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 8;
+    comp.ratio.value = 12;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.22;
+    const shaper = this.ctx.createWaveShaper();
+    shaper.curve = softClipCurve(1.4);
+    shaper.oversample = '2x';
+
+    // A short synthetic room, so the strings sound like they hang in the room.
+    const verb = this.ctx.createConvolver();
+    verb.buffer = makeImpulse(this.ctx, 1.1, 2.6);
+    const wet = this.ctx.createGain();
+    wet.gain.value = 0.17;
+
+    this.node.connect(master);
+    master.connect(comp);
+    comp.connect(shaper);
+    shaper.connect(this.ctx.destination);
+    master.connect(verb);
+    verb.connect(wet);
+    wet.connect(comp);
+    this.master = master;
+    this.ready = true;
+  },
+
+  pluck(id, freq, vel, bright) {
+    if (!this.ready) return;
+    this.node.port.postMessage({ type: 'pluck', id, freq, vel, bright });
+  },
+  release(id) {
+    if (!this.ready) return;
+    this.node.port.postMessage({ type: 'release', id });
+  },
+  allOff() {
+    if (!this.ready) return;
+    this.node.port.postMessage({ type: 'allOff' });
+  },
+  duck(on) {
+    if (!this.master) return;
+    this.master.gain.setTargetAtTime(on ? 0 : MASTER_GAIN, this.ctx.currentTime, 0.05);
+  }
+};
+
+function makeImpulse(ctx, seconds, decay) {
+  const rate = ctx.sampleRate;
+  const len = Math.max(1, Math.floor(rate * seconds));
+  const buf = ctx.createBuffer(2, len, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+  }
+  return buf;
+}
+
+/* ------------------------------------------------------------------ *
+ * 7. Strings
+ * ------------------------------------------------------------------ */
+const MAX_STRINGS = 8;             // hard cap on hanging strings
+const COLORS = ['#ff4fa3', '#b9a4ff', '#ffe66d'];
+const PLUCK_COOLDOWN = 130;        // ms per string
+let colorTick = 0;
+
+const state = {
+  maxHands: 2,
+  levelAt: 0,
+  strings: [],        // committed strings, stage-normalised coords
+  draft: null,        // string being pinched out
+  hands: [],          // latest analysed hands
+  playedOnce: false,
+  started: false,
+  lastDetect: 0,
+  detectMs: 0,
+  fps: 0,
+  level: 0,           // degradation level
+  running: false
+};
+
+let stringSeq = 1;
+
+function makeString(a, b, noteIdx) {
+  const color = COLORS[colorTick++ % COLORS.length];
+  return {
+    id: stringSeq++,
+    ax: a.x, ay: a.y, bx: b.x, by: b.y,
+    noteIdx,
+    color,
+    born: performance.now(),
+    pluck: 0,          // 0..1 flash
+    pluckAt: 0,
+    cut: 0,            // 0..1 cut animation progress
+    dying: false
+  };
+}
+
+function stageLen(s) {
+  return Math.hypot((s.bx - s.ax) * stage.w, (s.by - s.ay) * stage.h);
+}
+
+function commitDraft(now) {
+  const d = state.draft;
+  state.draft = null;
+  if (!d) return;
+  const len = Math.hypot((d.b.x - d.a.x) * stage.w, (d.b.y - d.a.y) * stage.h);
+  if (len < LEN_CREATE_MIN) return;      // too short to be a string, drop it silently
+  const noteIdx = noteForLength(len);
+  const s = makeString({ x: d.a.x, y: d.a.y }, { x: d.b.x, y: d.b.y }, noteIdx);
+  state.strings.push(s);
+  while (state.strings.length > MAX_STRINGS) {
+    const old = state.strings.shift();
+    synth.release(old.id);
+  }
+  markPlayed();
+}
+
+function cutString(s) {
+  if (s.dying) return;
+  s.dying = true;
+  s.cut = 0.0001;
+  s.cutAt = performance.now();
+  synth.release(s.id);     // voice lets go cleanly, no sound
+}
+
+function clearAll() {
+  for (const s of state.strings) {
+    if (!s.dying) { s.dying = true; s.cut = 0.0001; s.cutAt = performance.now(); }
+  }
+  state.draft = null;
+  synth.allOff();
+  clearBtn.classList.remove('armed');
+  clearBtn.style.setProperty('--p', '0%');
+  markPlayed();
+}
+
+function markPlayed() {
+  if (state.playedOnce) return;
+  state.playedOnce = true;
+  hideHint();
+}
+
+/* ------------------------------------------------------------------ *
+ * 8. Hand analysis
+ * ------------------------------------------------------------------ */
+// MediaPipe hand landmark indices
+const WRIST = 0, THUMB_TIP = 4, INDEX_MCP = 5, INDEX_TIP = 8, MIDDLE_MCP = 9,
+      MIDDLE_TIP = 12, RING_TIP = 16, PINKY_MCP = 17, PINKY_TIP = 20;
+
+// video normalised (0..1, unmirrored) -> stage normalised, with the selfie mirror
+function videoToStage(nx, ny) {
+  const cw = stage.w, ch = stage.h;
+  const vw = video.videoWidth || 4, vh = video.videoHeight || 3;
+  const scale = Math.max(cw / vw, ch / vh);
+  const dw = vw * scale, dh = vh * scale;
+  const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+  const x = ox + (1 - nx) * dw;
+  const y = oy + ny * dh;
+  return { x: x / cw, y: y / ch };
+}
+
+// stage normalised -> video normalised (used by the debug hooks and the tests)
+function stageToVideo(sx, sy) {
+  const cw = stage.w, ch = stage.h;
+  const vw = video.videoWidth || 4, vh = video.videoHeight || 3;
+  const scale = Math.max(cw / vw, ch / vh);
+  const dw = vw * scale, dh = vh * scale;
+  const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+  return { x: 1 - (sx * cw - ox) / dw, y: (sy * ch - oy) / dh };
+}
+
+function analyseHand(raw, index) {
+  const lm = raw.map(p => videoToStage(p.x, p.y));      // stage-normalised, mirrored
+  const wrist = lm[WRIST];
+  const palm = {
+    x: (lm[WRIST].x + lm[INDEX_MCP].x + lm[MIDDLE_MCP].x + lm[PINKY_MCP].x) / 4,
+    y: (lm[WRIST].y + lm[INDEX_MCP].y + lm[MIDDLE_MCP].y + lm[PINKY_MCP].y) / 4
+  };
+  const handScale = Math.max(0.02, dist(wrist, lm[MIDDLE_MCP]));
+  const pinchRatio = dist(lm[THUMB_TIP], lm[INDEX_TIP]) / handScale;
+
+  const prev = prevHands[index];
+  const pinchOn = prev && prev.pinching ? pinchRatio < 0.78 : pinchRatio < 0.52;
+
+  // Open hand, from landmark geometry: four fingers extended past their middle
+  // joints, thumb away from the palm, and the fingers actually spread.
+  const fingers = [[INDEX_MCP, 6, INDEX_TIP], [MIDDLE_MCP, 10, MIDDLE_TIP],
+                   [13, 14, RING_TIP], [PINKY_MCP, 18, PINKY_TIP]];
+  let extended = 0;
+  for (const [mcp, pip, tip] of fingers) {
+    if (dist(wrist, lm[tip]) > dist(wrist, lm[pip]) * 1.16 &&
+        dist(lm[mcp], lm[tip]) > dist(lm[mcp], lm[pip]) * 1.12) extended++;
+  }
+  const thumbOut = dist(wrist, lm[THUMB_TIP]) > dist(wrist, lm[2]) * 1.12;
+  // Fan: the four fingertips are further apart than the knuckles are wide.
+  // An open hand fans out; a pointing or pinching hand keeps its tips bunched.
+  const spread = dist(lm[INDEX_TIP], lm[PINKY_TIP]) / Math.max(0.01, dist(lm[INDEX_MCP], lm[PINKY_MCP]));
+  const open = extended >= 4 && thumbOut && spread > 1.0 && pinchRatio > 0.9;
+
+  return {
+    index,
+    lm,
+    palm,
+    pinch: pinchOn,
+    pinchPoint: { x: (lm[THUMB_TIP].x + lm[INDEX_TIP].x) / 2, y: (lm[THUMB_TIP].y + lm[INDEX_TIP].y) / 2 },
+    open,
+    extended,
+    spread,
+    tips: [lm[INDEX_TIP], lm[MIDDLE_TIP], lm[RING_TIP], lm[PINKY_TIP]]
+  };
+}
+
+let prevHands = [null, null];
+
+/* ------------------------------------------------------------------ *
+ * 9. Interaction step — runs once per detection
+ * ------------------------------------------------------------------ */
+function updateInteraction(now, dtMs) {
+  const hands = state.hands;
+  const dt = Math.max(0.008, Math.min(0.12, dtMs / 1000));
+
+  // --- pinch out a new string ---
+  const pinching = hands.filter(h => h.pinch);
+  if (!state.draft && pinching.length === 2) {
+    state.draft = {
+      a: { x: pinching[0].pinchPoint.x, y: pinching[0].pinchPoint.y },
+      b: { x: pinching[1].pinchPoint.x, y: pinching[1].pinchPoint.y },
+      hands: [pinching[0].index, pinching[1].index]
+    };
+  }
+  if (state.draft) {
+    const hA = hands.find(h => h.index === state.draft.hands[0]);
+    const hB = hands.find(h => h.index === state.draft.hands[1]);
+    if (hA && hB && hA.pinch && hB.pinch) {
+      state.draft.a = { x: hA.pinchPoint.x, y: hA.pinchPoint.y };
+      state.draft.b = { x: hB.pinchPoint.x, y: hB.pinchPoint.y };
+    } else {
+      commitDraft(now);
+    }
+  }
+
+  // --- pluck / cut ---
+  for (const h of hands) {
+    const prev = prevHands[h.index];
+    if (!prev) continue;
+    const speedPx = dist({ x: h.palm.x * stage.w, y: h.palm.y * stage.h },
+                         { x: prev.palm.x * stage.w, y: prev.palm.y * stage.h }) / dt;
+
+    // how many parts of the hand swept across this string this step
+    for (const s of state.strings) {
+      if (s.dying) continue;
+      const A = { x: s.ax * stage.w, y: s.ay * stage.h };
+      const B = { x: s.bx * stage.w, y: s.by * stage.h };
+      const now2 = performance.now();
+
+      // 1) open hand = cut. Palm plus fingertips, so it reads as the whole hand.
+      if (h.open) {
+        let crossings = 0;
+        const palmPrev = { x: prev.palm.x * stage.w, y: prev.palm.y * stage.h };
+        const palmNow = { x: h.palm.x * stage.w, y: h.palm.y * stage.h };
+        if (segIntersect(palmPrev, palmNow, A, B)) crossings++;
+        for (let t = 0; t < 4; t++) {
+          const p0 = prev.tips[t], p1 = h.tips[t];
+          const q0 = { x: p0.x * stage.w, y: p0.y * stage.h };
+          const q1 = { x: p1.x * stage.w, y: p1.y * stage.h };
+          if (segIntersect(q0, q1, A, B)) crossings++;
+        }
+        if (crossings >= 2 && speedPx > 120) { cutString(s); continue; }
+      }
+
+      // 2) one fingertip crossing = pluck. Never with an open hand.
+      if (!h.open && now2 - s.pluckAt > PLUCK_COOLDOWN) {
+        let hits = 0, hitSpeed = 0;
+        for (let t = 0; t < 4; t++) {
+          const p0 = prev.tips[t], p1 = h.tips[t];
+          const q0 = { x: p0.x * stage.w, y: p0.y * stage.h };
+          const q1 = { x: p1.x * stage.w, y: p1.y * stage.h };
+          if (segIntersect(q0, q1, A, B)) {
+            hits++;
+            hitSpeed = Math.max(hitSpeed, dist(q0, q1) / dt);
+          }
+        }
+        if (hits === 1 && hitSpeed > 240) {
+          const note = NOTES[s.noteIdx];
+          const vel = Math.min(1, Math.max(0.12, (hitSpeed - 200) / 2200));
+          synth.pluck(s.id, note.freq, vel, 0.35 + 0.65 * vel);
+          s.pluck = 1;
+          s.pluckAt = now2;
+          s.pluckDir = h.index % 2 === 0 ? 1 : -1;
+          markPlayed();
+        }
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 10. Detection
+ * ------------------------------------------------------------------ */
+let landmarker = null;
+let detCanvas = document.createElement('canvas');
+let detCtx = detCanvas.getContext('2d', { willReadFrequently: false });
+let detW = 320;
+let detectStride = 1;
+let frameCount = 0;
+let lastTs = 0;
+let modelState = 'idle';   // idle | loading | ready | failed
+
+async function loadModel() {
+  modelState = 'loading';
+  setStatus('بجهّز تتبع الإيد…', null, true);
+
+  let vision;
+  try {
+    vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  } catch (e) {
+    modelState = 'failed';
+    setStatus('مش قادر أحمّل مكتبة تتبع الإيد. اتأكد من النت وجرّب تاني.', 'error');
+    throw e;
+  }
+
+  const fileset = await vision.FilesetResolver.forVisionTasks(
+    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+  );
+
+  // Fetch the model ourselves so the loading bar is real, not a guess.
+  const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  let buffer = null;
+  try {
+    const res = await fetch(MODEL_URL);
+    if (!res.ok) throw new Error('model http ' + res.status);
+    const total = Number(res.headers.get('content-length') || 0);
+    const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+    if (reader) {
+      const chunks = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        if (total) {
+          const pct = Math.min(99, Math.round((got / total) * 100));
+          setStatus('بنزّل موديل تتبع الإيد ' + pct + '%', null, true);
+        }
+      }
+      const all = new Uint8Array(got);
+      let off = 0;
+      for (const c of chunks) { all.set(c, off); off += c.length; }
+      buffer = all;
+    } else {
+      buffer = new Uint8Array(await res.arrayBuffer());
+    }
+  } catch (e) {
+    modelState = 'failed';
+    setStatus('موديل تتبع الإيد مش راضي ينزّل. جرّب تاني والنت شغال.', 'error');
+    throw e;
+  }
+
+  const opts = {
+    runningMode: 'VIDEO',
+    numHands: 2,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  };
+
+  try {
+    landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetBuffer: buffer, delegate: 'GPU' }, ...opts
+    });
+  } catch (e) {
+    // Older phones / no WebGL2: fall back to the CPU delegate rather than dying.
+    try {
+      landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetBuffer: buffer, delegate: 'CPU' }, ...opts
+      });
+    } catch (e2) {
+      modelState = 'failed';
+      setStatus('موديل تتبع الإيد اتحمّل بس مش راضي يشتغل على المتصفح ده.', 'error');
+      throw e2;
+    }
+  }
+
+  modelState = 'ready';
+  setStatus('تمام — اقرص بإيديك الاتنين', null, false);
+  clearStatusLater(2600);
+  return true;
+}
+
+function detect(now) {
+  if (!landmarker || !state.running) return;
+  if (video.readyState < 2 || !video.videoWidth) return;
+
+  const t0 = performance.now();
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const dh = Math.round(detW * vh / vw);
+  if (detCanvas.width !== detW || detCanvas.height !== dh) {
+    detCanvas.width = detW; detCanvas.height = dh;
+  }
+  detCtx.drawImage(video, 0, 0, detW, dh);
+
+  let res;
+  try {
+    res = landmarker.detectForVideo(detCanvas, now);
+  } catch (e) {
+    return;
+  }
+  const dur = performance.now() - t0;
+  state.detectMs = state.detectMs ? state.detectMs * 0.8 + dur * 0.2 : dur;
+
+  const rawHands = (res && res.landmarks) || [];
+  const next = [];
+  const raw = rawHands.slice(0, state.maxHands).map(lms => ({
+    lms, x: lms.reduce((a, p) => a + p.x, 0) / lms.length
+  })).sort((a, b) => a.x - b.x);
+  for (let i = 0; i < raw.length; i++) next.push(analyseHand(raw[i].lms, i));
+  // a hand that vanished has no previous position, so nothing crosses with it
+  for (let i = 0; i < 2; i++) {
+    if (!next.find(h => h.index === i)) prevHands[i] = null;
+  }
+
+  state.hands = next;
+  updateInteraction(now, now - state.lastDetect);
+  prevHands = [next.find(h => h.index === 0) || null, next.find(h => h.index === 1) || null];
+  state.lastDetect = now;
+
+  maybeDegrade();
+}
+
+// If tracking is too slow to feel playable, give things up in a fixed order and say so.
+function maybeDegrade() {
+  const ms = state.detectMs;
+  const now = performance.now();
+  if (now - state.levelAt < 2500) return;
+  if (ms > 42 && state.level < 3) {
+    state.level++;
+    state.levelAt = now;
+    applyLevel();
+  } else if (ms < 20 && state.level > 0) {
+    state.level--;
+    state.levelAt = now;
+    applyLevel();
+  }
+}
+
+function applyLevel() {
+  const L = state.level;
+  detW = [320, 256, 224, 192][L];
+  detectStride = [1, 1, 2, 3][L];
+  state.maxHands = L >= 2 ? 1 : 2;
+  if (L >= 2 && state.hands.length > 1) state.hands = state.hands.slice(0, 1);
+  if (DEBUG) console.log('[air] degrade level', L, { detW, detectStride, hands: state.maxHands, ms: Math.round(state.detectMs) });
+}
+
+/* ------------------------------------------------------------------ *
+ * 11. Render
+ * ------------------------------------------------------------------ */
+function drawSkeleton(h, now) {
+  const lm = h.lm;
+  const col = h.index === 0 ? '#8ef3ff' : '#ffc7e6';
+  const dim = h.index === 0 ? 'rgba(142,243,255,.35)' : 'rgba(255,199,230,.35)';
+
+  ctx2d.lineWidth = 1.6;
+  ctx2d.strokeStyle = dim;
+  ctx2d.beginPath();
+  for (const [a, b] of HAND_LINKS) {
+    ctx2d.moveTo(lm[a].x * stage.w, lm[a].y * stage.h);
+    ctx2d.lineTo(lm[b].x * stage.w, lm[b].y * stage.h);
+  }
+  ctx2d.stroke();
+
+  for (let i = 0; i < lm.length; i++) {
+    const p = lm[i];
+    const big = (i === THUMB_TIP || i === INDEX_TIP || i === MIDDLE_TIP || i === RING_TIP || i === PINKY_TIP || i === WRIST);
+    ctx2d.beginPath();
+    ctx2d.arc(p.x * stage.w, p.y * stage.h, big ? 3.1 : 1.9, 0, Math.PI * 2);
+    ctx2d.fillStyle = col;
+    ctx2d.fill();
+  }
+
+  // pinch ring
+  if (h.pinch) {
+    const p = h.pinchPoint;
+    ctx2d.beginPath();
+    ctx2d.arc(p.x * stage.w, p.y * stage.h, 11 + Math.sin(now / 160) * 1.6, 0, Math.PI * 2);
+    ctx2d.strokeStyle = 'rgba(255,255,255,.75)';
+    ctx2d.lineWidth = 1.6;
+    ctx2d.stroke();
+  }
+}
+
+const HAND_LINKS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
+];
+
+function drawStringLine(ax, ay, bx, by, color, alpha, width, glow) {
+  ctx2d.save();
+  ctx2d.globalAlpha = alpha;
+  ctx2d.strokeStyle = color;
+  ctx2d.lineCap = 'round';
+  if (glow) { ctx2d.shadowColor = color; ctx2d.shadowBlur = glow; }
+  ctx2d.lineWidth = width;
+  ctx2d.beginPath();
+  ctx2d.moveTo(ax, ay);
+  ctx2d.lineTo(bx, by);
+  ctx2d.stroke();
+  ctx2d.restore();
+}
+
+function render(now) {
+  ctx2d.clearRect(0, 0, stage.w, stage.h);
+
+  // strings
+  for (let i = state.strings.length - 1; i >= 0; i--) {
+    const s = state.strings[i];
+    let ax = s.ax * stage.w, ay = s.ay * stage.h, bx = s.bx * stage.w, by = s.by * stage.h;
+
+    if (s.dying) {
+      const t = Math.min(1, (now - s.cutAt) / 420);
+      const mx = (ax + bx) / 2, my = (ay + by) / 2;
+      const nx = -(by - ay), ny = (bx - ax);
+      const nl = Math.hypot(nx, ny) || 1;
+      const push = t * 26;
+      drawStringLine(ax, ay, mx + (nx / nl) * push, my + (ny / nl) * push, s.color, (1 - t) * 0.9, 2.4 * (1 - t * 0.6), 14 * (1 - t));
+      drawStringLine(bx, by, mx - (nx / nl) * push, my - (ny / nl) * push, s.color, (1 - t) * 0.9, 2.4 * (1 - t * 0.6), 14 * (1 - t));
+      if (t >= 1) state.strings.splice(i, 1);
+      continue;
+    }
+
+    if (s.pluck > 0) s.pluck = Math.max(0, s.pluck - 0.028);
+    const flash = s.pluck;
+    const wob = flash > 0 ? Math.sin(now / 26) * 4 * flash : 0;
+    const dx = (by - ay), dy = -(bx - ax);
+    const dl = Math.hypot(dx, dy) || 1;
+    ax += (dx / dl) * wob; ay += (dy / dl) * wob;
+    bx += (dx / dl) * wob; by += (dy / dl) * wob;
+
+    const age = Math.min(1, (now - s.born) / 260);
+    drawStringLine(ax, ay, bx, by, s.color, (0.78 + 0.22 * flash) * age, 2.3 + 1.6 * flash, 12 + 26 * flash);
+    if (flash > 0.02) {
+      drawStringLine(ax, ay, bx, by, '#ffffff', flash * 0.55, 1.1, 0);
+    }
+  }
+
+  // draft string
+  if (state.draft) {
+    const d = state.draft;
+    const ax = d.a.x * stage.w, ay = d.a.y * stage.h, bx = d.b.x * stage.w, by = d.b.y * stage.h;
+    const len = Math.hypot(bx - ax, by - ay);
+    const note = NOTES[noteForLength(len)];
+    drawStringLine(ax, ay, bx, by, '#ffffff', 0.85, 2.2, 18);
+    if (len >= LEN_CREATE_MIN) {
+      ctx2d.save();
+      ctx2d.globalAlpha = 0.9;
+      ctx2d.fillStyle = '#fff';
+      ctx2d.font = '600 13px ui-monospace, Menlo, monospace';
+      ctx2d.textAlign = 'center';
+      ctx2d.fillText(note.name, (ax + bx) / 2, (ay + by) / 2 - 10);
+      ctx2d.restore();
+    }
+  }
+
+  // hands
+  for (const h of state.hands) drawSkeleton(h, now);
+
+  if (DEBUG) {
+    hud.textContent =
+      'fps ' + state.fps.toFixed(0) +
+      '\ndet ' + state.detectMs.toFixed(0) + 'ms  w' + detW +
+      '\nhands ' + state.hands.length + '/' + state.maxHands +
+      '\nstrings ' + state.strings.length + '/' + MAX_STRINGS +
+      '\nlevel ' + state.level;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 12. Main loop
+ * ------------------------------------------------------------------ */
+let raf = 0, frames = 0, fpsAt = 0, lastDetectRun = 0, paused = false;
+
+function loop(now) {
+  raf = requestAnimationFrame(loop);
+  if (paused || document.hidden) return;
+
+  frames++;
+  if (now - fpsAt > 500) { state.fps = frames / ((now - fpsAt) / 1000); frames = 0; fpsAt = now; }
+
+  const interval = (1000 / 30) * detectStride;
+  if (modelState === 'ready' && now - lastDetectRun >= interval) {
+    lastDetectRun = now;
+    detect(now);
+  }
+  render(now);
+}
+
+/* ------------------------------------------------------------------ *
+ * 13. Camera + start
+ * ------------------------------------------------------------------ */
+async function openCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('no-getusermedia');
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: 'user',
+      width: { ideal: 720 },
+      height: { ideal: 960 },
+      aspectRatio: { ideal: 3 / 4 },
+      frameRate: { ideal: 30, max: 30 }
+    }
+  });
+  video.srcObject = stream;
+  video.setAttribute('playsinline', '');
+  video.muted = true;
+  await video.play().catch(() => {});
+  video.classList.add('live');
+  if (video.videoWidth) videoAspect = video.videoWidth / video.videoHeight;
+  return stream;
+}
+
+function cameraErrorText(err) {
+  const name = (err && err.name) || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'الكاميرا مش مسموحة. من الآيفون: الإعدادات → سفاري → الكاميرا → اسمح. وبعدين افتح الصفحة تاني.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return 'مش لاقي كاميرا قدّامية على الجهاز ده.';
+  }
+  if (name === 'NotReadableError') {
+    return 'الكاميرا مشغولة في تطبيق تاني. اقفله وجرّب تاني.';
+  }
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+    return 'المتصفح مش هيسمح بالكاميرا غير على https.';
+  }
+  return 'مش قادر أفتح الكاميرا. جرّب تاني.';
+}
+
+let starting = false;
+
+async function start() {
+  if (starting) return;
+  starting = true;
+  startBtn.disabled = true;
+  startBtn.textContent = 'بجهّز…';
+
+  // Both must be kicked off inside the same user gesture for iOS.
+  const audioPromise = synth.start().catch(e => {
+    console.warn('[air] audio failed', e);
+    synth.failed = synth.failed || 'init-failed';
+  });
+  const camPromise = openCamera().catch(e => e);
+
+  const cam = await camPromise;
+  if (cam instanceof Error || !video.srcObject) {
+    setStatus(cameraErrorText(cam), 'error');
+    startBtn.disabled = false;
+    startBtn.textContent = 'جرّب تاني';
+    starting = false;
+    gate.classList.remove('gone');
+    return;
+  }
+
+  gate.classList.add('gone');
+  state.started = true;
+  resize();
+
+  showHint('اقرص بإيديك الاتنين تعمل وتر · عدّي صباعك عليه يعزف · إيدك المفتوحة تقطعه');
+  clearBtn.classList.add('show');
+
+  try {
+    await loadModel();
+  } catch (e) {
+    console.warn('[air] model failed', e);
+    startBtn.disabled = false;
+    starting = false;
+    return;
+  }
+  await audioPromise;
+  if (synth.failed) {
+    setStatus('الصوت مش شغال على المتصفح ده، بس الرسم شغال.', 'error');
+    clearStatusLater(4000);
+  }
+
+  state.levelAt = performance.now();
+  state.running = true;
+  paused = false;
+  if (!raf) raf = requestAnimationFrame(loop);
+  starting = false;
+}
+
+startBtn.addEventListener('click', start);
+
+/* ------------------------------------------------------------------ *
+ * 14. Clear-all: thumb corner, hold to arm (so a stray touch cannot wipe it)
+ * ------------------------------------------------------------------ */
+const HOLD_MS = 420;
+let holdStart = 0, holdRaf = 0;
+
+function holdTick() {
+  const t = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
+  clearBtn.style.setProperty('--p', (t * 100).toFixed(0) + '%');
+  clearBtn.classList.toggle('armed', t > 0.05);
+  if (t >= 1) { clearAll(); holdStart = 0; return; }
+  holdRaf = requestAnimationFrame(holdTick);
+}
+function holdBegin(e) {
+  e.preventDefault();
+  if (holdStart) return;
+  holdStart = performance.now();
+  holdRaf = requestAnimationFrame(holdTick);
+}
+function holdEnd() {
+  if (holdRaf) cancelAnimationFrame(holdRaf);
+  holdStart = 0;
+  clearBtn.classList.remove('armed');
+  clearBtn.style.setProperty('--p', '0%');
+}
+clearBtn.addEventListener('touchstart', holdBegin, { passive: false });
+clearBtn.addEventListener('mousedown', holdBegin);
+clearBtn.addEventListener('touchend', holdEnd);
+clearBtn.addEventListener('touchcancel', holdEnd);
+clearBtn.addEventListener('mouseup', holdEnd);
+clearBtn.addEventListener('mouseleave', holdEnd);
+clearBtn.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ------------------------------------------------------------------ *
+ * 15. Lifecycle: background, rotation, teardown
+ * ------------------------------------------------------------------ */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    paused = true;
+    synth.duck(true);
+    if (video.srcObject) { try { video.pause(); } catch (e) {} }
+  } else {
+    paused = false;
+    prevHands = [null, null];
+    state.lastDetect = performance.now();
+    synth.duck(false);
+    if (video.srcObject) video.play().catch(() => {});
+    resize();
+  }
+});
+window.addEventListener('pagehide', () => { paused = true; });
+window.addEventListener('pageshow', () => { paused = false; prevHands = [null, null]; });
+
+/* ------------------------------------------------------------------ *
+ * 16. Debug / test hooks
+ * ------------------------------------------------------------------ */
+window.AIR = {
+  NOTES,
+  MAX_STRINGS,
+  state,
+  stage,
+  synth,
+  videoToStage,
+  stageToVideo,
+  noteForLength,
+  midiToFreq,
+  commitDraft,
+  clearAll,
+  setStatus,
+  // Feed synthetic hands straight into the interaction path, bypassing the camera.
+  injectFrame(hands, dtMs) {
+    const analysed = hands.map((h, i) => analyseHand(h, i));
+    state.hands = analysed;
+    updateInteraction(performance.now(), dtMs || 33);
+    prevHands = [analysed.find(h => h.index === 0) || null, analysed.find(h => h.index === 1) || null];
+    return state.strings.length;
+  },
+  reset() { state.strings.length = 0; state.draft = null; prevHands = [null, null]; synth.allOff(); },
+  get ready() { return modelState === 'ready'; },
+  get paused() { return paused; },
+  get modelState() { return modelState; },
+  get audioReady() { return synth.ready; }
+};
+
+resize();
+if (DEBUG) hud.classList.add('show');
+
+})();
+</script>
+</body>
+</html>
