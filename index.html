@@ -275,12 +275,14 @@ const NOTES = buildNotes(24);
 /* ------------------------------------------------------------------ *
  * 2. Tuning of string length -> note
  * ------------------------------------------------------------------ */
-const LEN_MIN = 70;    // css px: shortest playable string (highest note)
-const LEN_MAX = 470;   // css px: longest playable string (lowest note)
-const LEN_CREATE_MIN = 96;
+// Lengths are fractions of the picture, so the same gesture picks the same note
+// whether the camera frame is shown big or small.
+const LEN_MIN = 0.12;      // shortest playable string (highest note)
+const LEN_MAX = 0.80;      // longest playable string (lowest note)
+const LEN_CREATE_MIN = 0.14;
 
-function noteForLength(px) {
-  const t = Math.min(1, Math.max(0, (px - LEN_MIN) / (LEN_MAX - LEN_MIN)));
+function noteForLength(len) {
+  const t = Math.min(1, Math.max(0, (len - LEN_MIN) / (LEN_MAX - LEN_MIN)));
   // t=1 (long) -> index 0 (lowest note)
   return Math.round((1 - t) * (NOTES.length - 1));
 }
@@ -317,7 +319,30 @@ const hud = document.getElementById('hud');
 const DEBUG = /(?:\?|&)debug/.test(location.search);
 
 const stage = { w: 390, h: 844, dpr: 1 };
-let videoAspect = 4 / 3;
+// The camera picture never gets cropped so hard that the player loses their hands:
+// cover only while the crop stays mild, otherwise the whole frame is shown and the
+// surround goes dark and quiet.
+const view = { x: 0, y: 0, w: 390, h: 844, mode: 'empty', scale: 1 };
+const COVER_CAP = 1.4;
+
+function computeView() {
+  const cw = stage.w, ch = stage.h;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) { view.x = 0; view.y = 0; view.w = cw; view.h = ch; view.mode = 'empty'; return; }
+  const cover = Math.max(cw / vw, ch / vh);
+  const fit = Math.min(cw / vw, ch / vh);
+  const useCover = fit > 0 && cover / fit <= COVER_CAP;
+  const s = useCover ? cover : fit;
+  view.scale = s;
+  view.w = vw * s;
+  view.h = vh * s;
+  view.x = (cw - view.w) / 2;
+  view.y = (ch - view.h) / 2;
+  view.mode = useCover ? 'cover' : 'fit';
+}
+
+const vx = x => view.x + x * view.w;
+const vy = y => view.y + y * view.h;
 
 function resize() {
   const r = stageEl.getBoundingClientRect();
@@ -329,7 +354,7 @@ function resize() {
   canvas.style.width = stage.w + 'px';
   canvas.style.height = stage.h + 'px';
   ctx2d.setTransform(stage.dpr, 0, 0, stage.dpr, 0, 0);
-  if (video.videoWidth) videoAspect = video.videoWidth / video.videoHeight;
+  computeView();
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 220));
@@ -498,14 +523,14 @@ function makeString(a, b, noteIdx) {
 }
 
 function stageLen(s) {
-  return Math.hypot((s.bx - s.ax) * stage.w, (s.by - s.ay) * stage.h);
+  return Math.hypot(s.bx - s.ax, s.by - s.ay);
 }
 
 function commitDraft(now) {
   const d = state.draft;
   state.draft = null;
   if (!d) return;
-  const len = Math.hypot((d.b.x - d.a.x) * stage.w, (d.b.y - d.a.y) * stage.h);
+  const len = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y);
   if (len < LEN_CREATE_MIN) return;      // too short to be a string, drop it silently
   const noteIdx = noteForLength(len);
   const s = makeString({ x: d.a.x, y: d.a.y }, { x: d.b.x, y: d.b.y }, noteIdx);
@@ -549,30 +574,16 @@ function markPlayed() {
 const WRIST = 0, THUMB_TIP = 4, INDEX_MCP = 5, INDEX_TIP = 8, MIDDLE_MCP = 9,
       MIDDLE_TIP = 12, RING_TIP = 16, PINKY_MCP = 17, PINKY_TIP = 20;
 
-// video normalised (0..1, unmirrored) -> stage normalised, with the selfie mirror
-function videoToStage(nx, ny) {
-  const cw = stage.w, ch = stage.h;
-  const vw = video.videoWidth || 4, vh = video.videoHeight || 3;
-  const scale = Math.max(cw / vw, ch / vh);
-  const dw = vw * scale, dh = vh * scale;
-  const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
-  const x = ox + (1 - nx) * dw;
-  const y = oy + ny * dh;
-  return { x: x / cw, y: y / ch };
-}
+// video normalised (0..1, unmirrored) -> picture normalised, with the selfie mirror.
+// The picture rect is the whole frame (fit) or a centred crop of it (cover), so the
+// normalised coordinates need no crop arithmetic at all: they are the frame's own.
+function videoToView(nx, ny) { return { x: 1 - nx, y: ny }; }
 
-// stage normalised -> video normalised (used by the debug hooks and the tests)
-function stageToVideo(sx, sy) {
-  const cw = stage.w, ch = stage.h;
-  const vw = video.videoWidth || 4, vh = video.videoHeight || 3;
-  const scale = Math.max(cw / vw, ch / vh);
-  const dw = vw * scale, dh = vh * scale;
-  const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
-  return { x: 1 - (sx * cw - ox) / dw, y: (sy * ch - oy) / dh };
-}
+// picture normalised -> video normalised (debug hooks and tests)
+function viewToVideo(x, y) { return { x: 1 - x, y: y }; }
 
 function analyseHand(raw, index) {
-  const lm = raw.map(p => videoToStage(p.x, p.y));      // stage-normalised, mirrored
+  const lm = raw.map(p => videoToView(p.x, p.y));       // picture-normalised, mirrored
   const wrist = lm[WRIST];
   const palm = {
     x: (lm[WRIST].x + lm[INDEX_MCP].x + lm[MIDDLE_MCP].x + lm[PINKY_MCP].x) / 4,
@@ -645,26 +656,26 @@ function updateInteraction(now, dtMs) {
   for (const h of hands) {
     const prev = prevHands[h.index];
     if (!prev) continue;
-    const speedPx = dist({ x: h.palm.x * stage.w, y: h.palm.y * stage.h },
-                         { x: prev.palm.x * stage.w, y: prev.palm.y * stage.h }) / dt;
+    const speedPx = dist({ x: vx(h.palm.x), y: vy(h.palm.y) },
+                         { x: vx(prev.palm.x), y: vy(prev.palm.y) }) / dt;
 
     // how many parts of the hand swept across this string this step
     for (const s of state.strings) {
       if (s.dying) continue;
-      const A = { x: s.ax * stage.w, y: s.ay * stage.h };
-      const B = { x: s.bx * stage.w, y: s.by * stage.h };
+      const A = { x: vx(s.ax), y: vy(s.ay) };
+      const B = { x: vx(s.bx), y: vy(s.by) };
       const now2 = performance.now();
 
       // 1) open hand = cut. Palm plus fingertips, so it reads as the whole hand.
       if (h.open) {
         let crossings = 0;
-        const palmPrev = { x: prev.palm.x * stage.w, y: prev.palm.y * stage.h };
-        const palmNow = { x: h.palm.x * stage.w, y: h.palm.y * stage.h };
+        const palmPrev = { x: vx(prev.palm.x), y: vy(prev.palm.y) };
+        const palmNow = { x: vx(h.palm.x), y: vy(h.palm.y) };
         if (segIntersect(palmPrev, palmNow, A, B)) crossings++;
         for (let t = 0; t < 4; t++) {
           const p0 = prev.tips[t], p1 = h.tips[t];
-          const q0 = { x: p0.x * stage.w, y: p0.y * stage.h };
-          const q1 = { x: p1.x * stage.w, y: p1.y * stage.h };
+          const q0 = { x: vx(p0.x), y: vy(p0.y) };
+          const q1 = { x: vx(p1.x), y: vy(p1.y) };
           if (segIntersect(q0, q1, A, B)) crossings++;
         }
         if (crossings >= 2 && speedPx > 120) { cutString(s); continue; }
@@ -675,8 +686,8 @@ function updateInteraction(now, dtMs) {
         let hits = 0, hitSpeed = 0;
         for (let t = 0; t < 4; t++) {
           const p0 = prev.tips[t], p1 = h.tips[t];
-          const q0 = { x: p0.x * stage.w, y: p0.y * stage.h };
-          const q1 = { x: p1.x * stage.w, y: p1.y * stage.h };
+          const q0 = { x: vx(p0.x), y: vy(p0.y) };
+          const q1 = { x: vx(p1.x), y: vy(p1.y) };
           if (segIntersect(q0, q1, A, B)) {
             hits++;
             hitSpeed = Math.max(hitSpeed, dist(q0, q1) / dt);
@@ -867,8 +878,8 @@ function drawSkeleton(h, now) {
   ctx2d.strokeStyle = dim;
   ctx2d.beginPath();
   for (const [a, b] of HAND_LINKS) {
-    ctx2d.moveTo(lm[a].x * stage.w, lm[a].y * stage.h);
-    ctx2d.lineTo(lm[b].x * stage.w, lm[b].y * stage.h);
+    ctx2d.moveTo(vx(lm[a].x), vy(lm[a].y));
+    ctx2d.lineTo(vx(lm[b].x), vy(lm[b].y));
   }
   ctx2d.stroke();
 
@@ -876,7 +887,7 @@ function drawSkeleton(h, now) {
     const p = lm[i];
     const big = (i === THUMB_TIP || i === INDEX_TIP || i === MIDDLE_TIP || i === RING_TIP || i === PINKY_TIP || i === WRIST);
     ctx2d.beginPath();
-    ctx2d.arc(p.x * stage.w, p.y * stage.h, big ? 3.1 : 1.9, 0, Math.PI * 2);
+    ctx2d.arc(vx(p.x), vy(p.y), big ? 3.1 : 1.9, 0, Math.PI * 2);
     ctx2d.fillStyle = col;
     ctx2d.fill();
   }
@@ -885,7 +896,7 @@ function drawSkeleton(h, now) {
   if (h.pinch) {
     const p = h.pinchPoint;
     ctx2d.beginPath();
-    ctx2d.arc(p.x * stage.w, p.y * stage.h, 11 + Math.sin(now / 160) * 1.6, 0, Math.PI * 2);
+    ctx2d.arc(vx(p.x), vy(p.y), 11 + Math.sin(now / 160) * 1.6, 0, Math.PI * 2);
     ctx2d.strokeStyle = 'rgba(255,255,255,.75)';
     ctx2d.lineWidth = 1.6;
     ctx2d.stroke();
@@ -901,31 +912,53 @@ const HAND_LINKS = [
 ];
 
 // The camera fills the stage edge to edge: cropped, never letterboxed, and drawn
-// with the same mapping videoToStage() uses, so the skeleton lands on the hands.
+// inside a rect that is settled once per layout, never from the hands.
 function drawVideo() {
   const cw = stage.w, ch = stage.h;
-  const vw = video.videoWidth, vh = video.videoHeight;
   ctx2d.save();
   ctx2d.fillStyle = '#06050b';
   ctx2d.fillRect(0, 0, cw, ch);
-  if (vw && vh) {
-    const scale = Math.max(cw / vw, ch / vh);
-    const dw = vw * scale, dh = vh * scale;
-    const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
-    ctx2d.translate(ox + dw, oy);
-    ctx2d.scale(-1, 1);
-    ctx2d.drawImage(video, 0, 0, dw, dh);
-    ctx2d.restore();
+
+  if (view.mode !== 'empty') {
+    // a quiet glow behind the picture, so the surround is a dark room rather than a bar
+    const cx = view.x + view.w / 2, cy = view.y + view.h / 2;
+    const r = Math.max(view.w, view.h) * 0.66;
+    const glow = ctx2d.createRadialGradient(cx, cy, r * 0.18, cx, cy, r);
+    glow.addColorStop(0, 'rgba(116,86,186,0.17)');
+    glow.addColorStop(1, 'rgba(6,5,11,0)');
+    ctx2d.fillStyle = glow;
+    ctx2d.fillRect(0, 0, cw, ch);
+
     ctx2d.save();
-    // calm the picture down so the strings read over it
+    ctx2d.beginPath();
+    ctx2d.rect(view.x, view.y, view.w, view.h);
+    ctx2d.clip();
+    ctx2d.translate(view.x + view.w, view.y);
+    ctx2d.scale(-1, 1);
+    ctx2d.drawImage(video, 0, 0, view.w, view.h);
+    ctx2d.restore();
+
+    // calm it down so the strings read over it
+    ctx2d.save();
+    ctx2d.beginPath();
+    ctx2d.rect(view.x, view.y, view.w, view.h);
+    ctx2d.clip();
     ctx2d.globalCompositeOperation = 'saturation';
     ctx2d.globalAlpha = 0.42;
     ctx2d.fillStyle = '#808080';
-    ctx2d.fillRect(0, 0, cw, ch);
+    ctx2d.fillRect(view.x, view.y, view.w, view.h);
     ctx2d.globalCompositeOperation = 'source-over';
     ctx2d.globalAlpha = 1;
     ctx2d.fillStyle = 'rgba(6,5,11,0.30)';
-    ctx2d.fillRect(0, 0, cw, ch);
+    ctx2d.fillRect(view.x, view.y, view.w, view.h);
+    const edge = Math.min(54, Math.min(view.w, view.h) * 0.18);
+    let g = ctx2d.createLinearGradient(0, view.y, 0, view.y + edge);
+    g.addColorStop(0, 'rgba(6,5,11,0.6)'); g.addColorStop(1, 'rgba(6,5,11,0)');
+    ctx2d.fillStyle = g; ctx2d.fillRect(view.x, view.y, view.w, edge);
+    g = ctx2d.createLinearGradient(0, view.y + view.h - edge, 0, view.y + view.h);
+    g.addColorStop(0, 'rgba(6,5,11,0)'); g.addColorStop(1, 'rgba(6,5,11,0.6)');
+    ctx2d.fillStyle = g; ctx2d.fillRect(view.x, view.y + view.h - edge, view.w, edge);
+    ctx2d.restore();
   }
   ctx2d.restore();
 }
@@ -947,10 +980,16 @@ function drawStringLine(ax, ay, bx, by, color, alpha, width, glow) {
 function render(now) {
   drawVideo();
 
+  // nothing the instrument draws lands outside the picture
+  ctx2d.save();
+  ctx2d.beginPath();
+  ctx2d.rect(view.x, view.y, view.w, view.h);
+  ctx2d.clip();
+
   // strings
   for (let i = state.strings.length - 1; i >= 0; i--) {
     const s = state.strings[i];
-    let ax = s.ax * stage.w, ay = s.ay * stage.h, bx = s.bx * stage.w, by = s.by * stage.h;
+    let ax = vx(s.ax), ay = vy(s.ay), bx = vx(s.bx), by = vy(s.by);
 
     if (s.dying) {
       const t = Math.min(1, (now - s.cutAt) / 420);
@@ -982,8 +1021,8 @@ function render(now) {
   // draft string
   if (state.draft) {
     const d = state.draft;
-    const ax = d.a.x * stage.w, ay = d.a.y * stage.h, bx = d.b.x * stage.w, by = d.b.y * stage.h;
-    const len = Math.hypot(bx - ax, by - ay);
+    const ax = vx(d.a.x), ay = vy(d.a.y), bx = vx(d.b.x), by = vy(d.b.y);
+    const len = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y);
     const note = NOTES[noteForLength(len)];
     drawStringLine(ax, ay, bx, by, '#ffffff', 0.85, 2.2, 18);
     if (len >= LEN_CREATE_MIN) {
@@ -999,6 +1038,7 @@ function render(now) {
 
   // hands
   for (const h of state.hands) drawSkeleton(h, now);
+  ctx2d.restore();
 
   if (DEBUG) {
     hud.textContent =
@@ -1015,6 +1055,8 @@ function render(now) {
  * ------------------------------------------------------------------ */
 let raf = 0, frames = 0, fpsAt = 0, lastDetectRun = 0, paused = false;
 
+// The picture transform is deliberately NOT part of the frame loop: nothing the
+// hands do can pan, zoom, recentre or refit it.
 function loop(now) {
   raf = requestAnimationFrame(loop);
   if (paused || document.hidden) return;
@@ -1051,7 +1093,10 @@ async function openCamera() {
   video.setAttribute('playsinline', '');
   video.muted = true;
   await video.play().catch(() => {});
-  if (video.videoWidth) videoAspect = video.videoWidth / video.videoHeight;
+  // settle the picture transform once the frame size is known; after this it only
+  // changes when the stage itself changes (resize / rotation)
+  if (video.videoWidth) computeView();
+  else video.addEventListener('loadedmetadata', () => { computeView(); }, { once: true });
   return stream;
 }
 
@@ -1196,9 +1241,10 @@ window.AIR = {
   MAX_STRINGS,
   state,
   stage,
+  view,
   synth,
-  videoToStage,
-  stageToVideo,
+  videoToView,
+  viewToVideo,
   noteForLength,
   midiToFreq,
   commitDraft,
