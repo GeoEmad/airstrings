@@ -22,6 +22,13 @@ Built from the reel's own specification:
 Open the page on the phone, tap **ابدأ** once (iOS needs that gesture before it will
 open the camera or start audio), allow the camera, and add it to the home screen.
 
+The camera picture is never cropped so hard that you lose your hands. The app measures
+the frame it gets and either fills the screen (when that costs less than 1.4x of the
+frame) or shows the whole frame with a dark surround. On a phone that hands back a
+wide 16:9 buffer in portrait, the whole frame is shown: everything you see in the
+camera's view is on screen. The transform is settled once per layout and never moves
+with your hands.
+
 | Gesture | Result |
 | --- | --- |
 | Pinch with both hands, let go | A string hangs where you left it |
@@ -51,6 +58,11 @@ Details worth knowing:
   their middle joints, thumb out, fingertips fanned wider than the knuckles, and at
   least two of {palm, four fingertips} crossing the string in one step. A single
   fingertip crossing, on a hand that is not open, plucks. An open hand never plucks.
+- **The picture.** Drawn on the canvas, not laid out by CSS: the frame rect is computed
+  once from the stage and the video dimensions (cover while the crop stays under 1.4x
+  of fit, otherwise fit), and the landmarks are mapped into that same rect, so the
+  skeleton cannot drift from the picture. Nothing recomputes it except a resize or a
+  rotation.
 - **Degrading.** Frame time is measured continuously. If it stays above ~42 ms the app
   steps down through four levels: smaller detection input (320 → 192 px wide), then
   every second frame, then one hand only. It steps back up when frames get cheap
