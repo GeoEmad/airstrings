@@ -23,10 +23,10 @@
     font-family:-apple-system, BlinkMacSystemFont, "SF Arabic", "Geeza Pro", "Segoe UI", system-ui, sans-serif;
     color:var(--ink); -webkit-user-select:none; user-select:none; overscroll-behavior:none;}
   #stage{position:fixed; inset:0; overflow:hidden; background:#000;}
+  /* the picture is drawn on the canvas (cover-cropped, mirrored), so the element
+     itself only needs to keep decoding */
   #cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
-    transform:scaleX(-1); filter:saturate(.5) brightness(.6) contrast(1.06);
-    opacity:0; transition:opacity .6s ease; will-change:opacity;}
-  #cam.live{opacity:1;}
+    opacity:0; pointer-events:none;}
   /* keeps the strings readable over the video */
   #veil{position:absolute; inset:0; pointer-events:none;
     background:
@@ -900,6 +900,36 @@ const HAND_LINKS = [
   [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
 ];
 
+// The camera fills the stage edge to edge: cropped, never letterboxed, and drawn
+// with the same mapping videoToStage() uses, so the skeleton lands on the hands.
+function drawVideo() {
+  const cw = stage.w, ch = stage.h;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  ctx2d.save();
+  ctx2d.fillStyle = '#06050b';
+  ctx2d.fillRect(0, 0, cw, ch);
+  if (vw && vh) {
+    const scale = Math.max(cw / vw, ch / vh);
+    const dw = vw * scale, dh = vh * scale;
+    const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+    ctx2d.translate(ox + dw, oy);
+    ctx2d.scale(-1, 1);
+    ctx2d.drawImage(video, 0, 0, dw, dh);
+    ctx2d.restore();
+    ctx2d.save();
+    // calm the picture down so the strings read over it
+    ctx2d.globalCompositeOperation = 'saturation';
+    ctx2d.globalAlpha = 0.42;
+    ctx2d.fillStyle = '#808080';
+    ctx2d.fillRect(0, 0, cw, ch);
+    ctx2d.globalCompositeOperation = 'source-over';
+    ctx2d.globalAlpha = 1;
+    ctx2d.fillStyle = 'rgba(6,5,11,0.30)';
+    ctx2d.fillRect(0, 0, cw, ch);
+  }
+  ctx2d.restore();
+}
+
 function drawStringLine(ax, ay, bx, by, color, alpha, width, glow) {
   ctx2d.save();
   ctx2d.globalAlpha = alpha;
@@ -915,7 +945,7 @@ function drawStringLine(ax, ay, bx, by, color, alpha, width, glow) {
 }
 
 function render(now) {
-  ctx2d.clearRect(0, 0, stage.w, stage.h);
+  drawVideo();
 
   // strings
   for (let i = state.strings.length - 1; i >= 0; i--) {
@@ -1021,7 +1051,6 @@ async function openCamera() {
   video.setAttribute('playsinline', '');
   video.muted = true;
   await video.play().catch(() => {});
-  video.classList.add('live');
   if (video.videoWidth) videoAspect = video.videoWidth / video.videoHeight;
   return stream;
 }
@@ -1134,6 +1163,13 @@ clearBtn.addEventListener('contextmenu', e => e.preventDefault());
 /* ------------------------------------------------------------------ *
  * 15. Lifecycle: background, rotation, teardown
  * ------------------------------------------------------------------ */
+// iOS suspends an AudioContext when the tab goes away and does not bring it back
+// on its own, so resume it on return and, failing that, on the next touch.
+function resumeAudio() {
+  if (synth.ctx && synth.ctx.state !== 'running') synth.ctx.resume().catch(() => {});
+}
+document.addEventListener('pointerdown', resumeAudio, { passive: true });
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     paused = true;
@@ -1143,13 +1179,14 @@ document.addEventListener('visibilitychange', () => {
     paused = false;
     prevHands = [null, null];
     state.lastDetect = performance.now();
+    resumeAudio();
     synth.duck(false);
     if (video.srcObject) video.play().catch(() => {});
     resize();
   }
 });
 window.addEventListener('pagehide', () => { paused = true; });
-window.addEventListener('pageshow', () => { paused = false; prevHands = [null, null]; });
+window.addEventListener('pageshow', () => { paused = false; prevHands = [null, null]; resumeAudio(); });
 
 /* ------------------------------------------------------------------ *
  * 16. Debug / test hooks
