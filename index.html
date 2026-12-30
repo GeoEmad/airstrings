@@ -102,6 +102,23 @@
     background:rgba(0,0,0,.55); padding:6px 8px; border-radius:8px; white-space:pre;
     display:none; direction:ltr; text-align:left;}
   #hud.show{display:block;}
+  @media (orientation: landscape){
+    #hint{top:calc(var(--safe-t) + 8px); max-width:72vw; font-size:12.5px; padding:7px 14px;}
+    #status{bottom:calc(var(--safe-b) + 74px); max-width:62vw; font-size:12.5px; padding:8px 14px;}
+    #audiohint{bottom:calc(var(--safe-b) + 18px); max-width:58vw;}
+    #clear{width:64px; height:64px; font-size:10.5px; bottom:calc(var(--safe-b) + 14px); inset-inline-start:14px;}
+    #gate{gap:14px; padding:18px 24px;}
+    #gate h1{font-size:23px;}
+    #gate p{font-size:13px; line-height:1.6; max-width:460px;}
+    #start{padding:13px 38px; font-size:16px;}
+    #gate small{font-size:11px;}
+  }
+  @media (orientation: landscape) and (max-height: 430px){
+    #gate{gap:10px; padding:12px 20px;}
+    #gate h1{font-size:20px;}
+    #gate p{font-size:12px; line-height:1.55;}
+    #start{padding:11px 32px; font-size:15px;}
+  }
 </style>
 </head>
 <body>
@@ -125,7 +142,7 @@
     <h1>أوتار في الهوا</h1>
     <p>اقرص بإيديك الاتنين تعمل وتر، سيبه يفضل معلق، وعدّي صباعك عليه يعزف.</p>
     <button id="start">ابدأ</button>
-    <small>هيطلب منك تسمح بالكاميرا · الصوت بيشتغل من غير سماعات<br>أحسن حاجة في نور عادي وإيدك في نص الكادر</small>
+    <small>هيطلب منك تسمح بالكاميرا · الصوت بيشتغل من غير سماعات<br>لفّ الموبايل بالعرض · نور عادي · إيديك في نص الكادر</small>
   </div>
 </div>
 
@@ -329,26 +346,36 @@ const audioHint = document.getElementById('audiohint');
 const DEBUG = /(?:\?|&)debug/.test(location.search);
 
 const stage = { w: 390, h: 844, dpr: 1 };
-// The camera picture never gets cropped so hard that the player loses their hands:
-// cover only while the crop stays mild, otherwise the whole frame is shown and the
-// surround goes dark and quiet.
+// The camera picture never gets cropped so hard that the player loses their hands.
 const view = { x: 0, y: 0, w: 390, h: 844, mode: 'empty', scale: 1 };
-// The picture is fitted by width. If that leaves it less than half the screen tall,
-// it is scaled up to twice the width fit: at most a 2x crop, so at least half the
-// frame's width stays on screen, and never the thin full-frame strip. The band left
-// over is filled with a blurred copy of the same frame.
+// How much of the frame's height landscape may throw away to fill the screen.
+const LAND_MAX_Y_CROP = 0.3;
+// Landscape is the way the instrument is held, so there the picture fills the screen
+// edge to edge: whichever side overflows is cropped, and the crop is capped so no more
+// than a third of the frame's height is lost (a wider screen letterboxes a little
+// instead of cutting the player's hands off). Portrait keeps the old rule: fit the
+// width, and if that leaves the picture less than half the screen tall, scale it up to
+// twice the width fit (at most a 2x crop, so at least half the frame's width stays on
+// screen). Whatever band is left over is filled with a blurred copy of the same frame.
 function computeView() {
   const cw = stage.w, ch = stage.h;
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) { view.x = 0; view.y = 0; view.w = cw; view.h = ch; view.mode = 'empty'; return; }
-  const fit = Math.min(cw / vw, ch / vh);
-  const s = (vh * fit < 0.5 * ch) ? fit * 2 : fit;
+  const fit = Math.min(cw / vw, ch / vh);     // the whole frame, letterboxed
+  const cover = Math.max(cw / vw, ch / vh);   // the whole screen, cropped
+  let s;
+  if (cw >= ch) {
+    s = Math.min(cover, ch / (vh * (1 - LAND_MAX_Y_CROP)));
+    view.mode = 'cover';
+  } else {
+    s = (vh * fit < 0.5 * ch) ? fit * 2 : fit;
+    view.mode = 'contain';
+  }
   view.scale = s;
   view.w = vw * s;
   view.h = vh * s;
   view.x = (cw - view.w) / 2;
   view.y = (ch - view.h) / 2;
-  view.mode = 'contain';
 }
 
 const vx = x => view.x + x * view.w;
@@ -368,6 +395,8 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 220));
+// iOS fires this when the address bar hides or shows in landscape, without a resize.
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 
 /* ------------------------------------------------------------------ *
  * 5. Status / hint UI
@@ -828,7 +857,10 @@ function updateInteraction(now, dtMs) {
 let landmarker = null;
 let detCanvas = document.createElement('canvas');
 let detCtx = detCanvas.getContext('2d', { willReadFrequently: false });
-let detW = 320;
+// Two hands, always. A hand is the unit of this instrument: it takes two to make a
+// string. Nothing below ever asks the model for one.
+const NUM_HANDS = 2;
+let detW = 384;
 let detectStride = 1;
 let frameCount = 0;
 let lastTs = 0;
@@ -887,7 +919,7 @@ async function loadModel() {
 
   const opts = {
     runningMode: 'VIDEO',
-    numHands: 2,
+    numHands: NUM_HANDS,
     minHandDetectionConfidence: 0.5,
     minHandPresenceConfidence: 0.5,
     minTrackingConfidence: 0.5
@@ -957,7 +989,9 @@ function detect(now) {
   maybeDegrade();
 }
 
-// If tracking is too slow to feel playable, give things up in a fixed order and say so.
+// If tracking is too slow to feel playable, give things up in a fixed order and say so:
+// first the detection input gets smaller, then it looks less often. The number of hands
+// the instrument listens for is never one of the things given up.
 function maybeDegrade() {
   const ms = state.detectMs;
   const now = performance.now();
@@ -975,10 +1009,9 @@ function maybeDegrade() {
 
 function applyLevel() {
   const L = state.level;
-  detW = [320, 256, 224, 192][L];
-  detectStride = [1, 1, 2, 3][L];
-  state.maxHands = L >= 2 ? 1 : 2;
-  if (L >= 2 && state.hands.length > 1) state.hands = state.hands.slice(0, 1);
+  detW = [384, 320, 256, 224][L];
+  detectStride = [1, 1, 2, 2][L];
+  state.maxHands = NUM_HANDS;
   if (DEBUG) console.log('[air] degrade level', L, { detW, detectStride, hands: state.maxHands, ms: Math.round(state.detectMs) });
 }
 
@@ -1224,18 +1257,7 @@ async function openCamera() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new Error('no-getusermedia');
   }
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: {
-      facingMode: 'user',
-      // The widest honest field of view is the full frame the camera returns, so ask
-      // for the widest stream and show all of it. A page cannot choose a focal length.
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
-      aspectRatio: { ideal: 16 / 9 },
-      frameRate: { ideal: 30, max: 30 }
-    }
-  });
+  const stream = await getWideStream();
   video.srcObject = stream;
   video.setAttribute('playsinline', '');
   video.muted = true;
@@ -1245,6 +1267,48 @@ async function openCamera() {
   if (video.videoWidth) computeView();
   else video.addEventListener('loadedmetadata', () => { computeView(); }, { once: true });
   return stream;
+}
+
+// Ask for the widest frame the camera will give, then show as much of it as the screen
+// allows. A page cannot pick the lens or the focal length, but it can ask for the
+// largest stream and, where the phone exposes one, pull the camera's own zoom back to
+// its widest setting. Each try falls back to the next: a phone that refuses 1080p still
+// opens at 720p, and a phone that refuses both still opens with a bare request.
+const CAMERA_TRIES = [
+  { facingMode: { ideal: 'user' }, width: { ideal: 1920 }, height: { ideal: 1080 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 30, max: 30 } },
+  { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 30, max: 30 } },
+  { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+  { facingMode: { ideal: 'user' } }
+];
+
+async function getWideStream() {
+  let lastErr = null;
+  for (const want of CAMERA_TRIES) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: want });
+      widen(stream);
+      return stream;
+    } catch (e) {
+      lastErr = e;
+      const name = (e && e.name) || '';
+      // a refusal or a missing camera will not get better with a smaller request
+      if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'NotFoundError') throw e;
+    }
+  }
+  throw lastErr || new Error('no-stream');
+}
+
+// The camera's own zoom, where the phone exposes one: the minimum is the widest view.
+function widen(stream) {
+  try {
+    const track = stream.getVideoTracks()[0];
+    if (!track || !track.getCapabilities) return;
+    const zoom = track.getCapabilities().zoom;
+    if (!zoom) return;
+    const min = typeof zoom === 'number' ? zoom : zoom.min;
+    if (min == null) return;
+    track.applyConstraints({ advanced: [{ zoom: min }] }).catch(() => {});
+  } catch (e) {}
 }
 
 function cameraErrorText(err) {
@@ -1424,6 +1488,15 @@ window.AIR = {
     return state.strings.length;
   },
   reset() { state.strings.length = 0; state.draft = null; prevHands = [null, null]; synth.allOff(); },
+  // The detection ladder and the model's hand count, so a test can prove that giving
+  // up performance never gives up a hand.
+  get tune() { return { detW, detectStride, maxHands: state.maxHands, numHands: NUM_HANDS, level: state.level }; },
+  setLevel(L) {
+    state.level = Math.max(0, Math.min(3, L | 0));
+    state.levelAt = performance.now();
+    applyLevel();
+    return { detW, detectStride, maxHands: state.maxHands, level: state.level };
+  },
   get ready() { return modelState === 'ready'; },
   get paused() { return paused; },
   get modelState() { return modelState; },
